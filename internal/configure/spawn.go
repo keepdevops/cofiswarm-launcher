@@ -1,6 +1,7 @@
 package configure
 
 import (
+	"github.com/keepdevops/cofiswarm-launcher/internal/xdgpath"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,11 +28,10 @@ func slotsDir() string {
 	if v := os.Getenv("COFISWARM_SLOTS_DIR"); v != "" {
 		return v
 	}
-	lib := os.Getenv("COFISWARM_VAR_LIB")
-	if lib == "" {
-		lib = "/var/lib/cofiswarm"
+	if lib := os.Getenv("COFISWARM_VAR_LIB"); lib != "" {
+		return filepath.Join(lib, "cofiswarm", "models", "llama", "slots")
 	}
-	return filepath.Join(lib, "cofiswarm", "models", "llama", "slots")
+	return xdgpath.State("models", "llama", "slots")
 }
 
 func buildLlamaArgs(g PortGroup) []string {
