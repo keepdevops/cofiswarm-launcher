@@ -1,7 +1,6 @@
 package configure
 
 import (
-	"github.com/keepdevops/cofiswarm-launcher/internal/xdgpath"
 	"encoding/json"
 	"io"
 	"log"
@@ -10,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/keepdevops/cofiswarm-launcher/internal/xdgpath"
 )
 
 type Server struct {
@@ -22,13 +23,7 @@ type Server struct {
 }
 
 func NewServer() *Server {
-	// The old fallback was "/var/lib/cofiswarm" joined with "cofiswarm" below,
-	// which resolved to /var/lib/cofiswarm/cofiswarm/launcher. The XDG fallback
-	// drops that duplicated segment; the COFISWARM_VAR_LIB path is unchanged.
 	state := xdgpath.State("launcher")
-	if lib := os.Getenv("COFISWARM_VAR_LIB"); lib != "" {
-		state = filepath.Join(lib, "cofiswarm", "launcher")
-	}
 	if v := os.Getenv("COFISWARM_LAUNCHER_STATE"); v != "" {
 		state = v
 	}
@@ -36,10 +31,7 @@ func NewServer() *Server {
 	if coord == "" {
 		coord = xdgpath.Config("config", "coordinator.json")
 	}
-	logDir := os.Getenv("COFISWARM_VAR_LOG")
-	if logDir == "" {
-		logDir = xdgpath.LogRoot()
-	}
+	logDir := xdgpath.LogRoot()
 	logDir = filepath.Join(logDir, "launcher")
 	timeout := 120 * time.Second
 	if v := os.Getenv("COFISWARM_CONFIGURE_HEALTH_SECS"); v != "" {

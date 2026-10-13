@@ -1,7 +1,6 @@
 package configure
 
 import (
-	"github.com/keepdevops/cofiswarm-launcher/internal/xdgpath"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/keepdevops/cofiswarm-launcher/internal/xdgpath"
 )
 
 func llamaBin() string {
@@ -27,9 +28,6 @@ func llamaBin() string {
 func slotsDir() string {
 	if v := os.Getenv("COFISWARM_SLOTS_DIR"); v != "" {
 		return v
-	}
-	if lib := os.Getenv("COFISWARM_VAR_LIB"); lib != "" {
-		return filepath.Join(lib, "cofiswarm", "models", "llama", "slots")
 	}
 	return xdgpath.State("models", "llama", "slots")
 }
