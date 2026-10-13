@@ -65,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("/api/configure/status", s.handleStatus)
+	mux.HandleFunc("/api/configure/shutdown", s.handleShutdown)
 	mux.HandleFunc("/api/configure", s.handleConfigure)
 	return mux
 }
@@ -81,6 +82,25 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	active, ports := s.Progress.Snapshot()
 	_ = json.NewEncoder(w).Encode(map[string]any{"active": active, "running": active, "ports": ports})
+}
+
+func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	cors(w)
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	s.mu.Lock()
+	if active, _ := s.Progress.Snapshot(); active {
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "configure in progress"})
+		return
+	}
+	s.mu.Unlock()
+	ports := ShutdownAllInference()
+	log.Printf("configure: shutdown stopped %d port(s): %v", len(ports), ports)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "stopped": ports})
 }
 
 func (s *Server) handleConfigure(w http.ResponseWriter, r *http.Request) {

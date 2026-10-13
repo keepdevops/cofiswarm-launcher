@@ -3,7 +3,9 @@ ROLE := launcher
 build:
 	go build -o bin/cofiswarm-launcher ./cmd/cofiswarm-launcher
 	go build -o bin/cofiswarm-configure ./cmd/cofiswarm-configure
-test: build test-standalone-layout test-configure-gate
+test: build test-go test-standalone-layout test-configure-gate
+test-go:
+	go test ./...
 test-standalone-layout:
 	./test/scripts/assert-layout.sh $(ROLE)
 test-configure-gate:

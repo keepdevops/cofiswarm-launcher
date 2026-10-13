@@ -2,6 +2,7 @@ package configure
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,7 +67,7 @@ func SpawnMLX(g PortGroup, logDir string) error {
 	if py == "" {
 		return fmt.Errorf("mlx python not found (set MATRIX_MLX_PYTHON)")
 	}
-	killPort(g.Port)
+	StopPort(g.Port)
 	if g.TurboQuant || strings.Contains(strings.ToLower(g.Model), "4bit") {
 		fmt.Fprintf(os.Stderr, "[configure] MLX TurboQuant lane on port %d (model=%s)\n", g.Port, g.Model)
 	}
@@ -84,7 +85,10 @@ func SpawnMLX(g PortGroup, logDir string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go func() { _ = cmd.Wait() }()
+	if err := WritePID(g.Port, cmd.Process.Pid); err != nil {
+		log.Printf("configure: write pid port %d: %v", g.Port, err)
+	}
+	go func() { _ = cmd.Wait(); RemovePID(g.Port) }()
 	return nil
 }
 

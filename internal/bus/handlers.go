@@ -9,6 +9,7 @@ import (
 const (
 	SubjConfigure = servicecomponent.Prefix + ".launcher.configure"
 	SubjStatus    = servicecomponent.Prefix + ".launcher.status"
+	SubjShutdown  = servicecomponent.Prefix + ".launcher.shutdown"
 )
 
 // Routes wires a configure.Server to the .launcher.* subjects. configure is async (spawn +
@@ -19,6 +20,7 @@ func Routes(s *configure.Server) map[string]servicecomponent.Handler {
 	return map[string]servicecomponent.Handler{
 		SubjConfigure: configureHandler(s),
 		SubjStatus:    statusHandler(s),
+		SubjShutdown:  shutdownHandler(s),
 	}
 }
 
@@ -55,6 +57,17 @@ func configureHandler(s *configure.Server) servicecomponent.Handler {
 	}
 }
 
+func shutdownHandler(s *configure.Server) servicecomponent.Handler {
+	return func([]byte) (any, error) {
+		if active, _ := s.Progress.Snapshot(); active {
+			return shutdownReply{SchemaVersion: servicecomponent.SchemaVersion, OK: false,
+				Error: "configure in progress"}, nil
+		}
+		ports := configure.ShutdownAllInference()
+		return shutdownReply{SchemaVersion: servicecomponent.SchemaVersion, OK: true, Stopped: ports}, nil
+	}
+}
+
 func statusHandler(s *configure.Server) servicecomponent.Handler {
 	return func([]byte) (any, error) {
 		active, ports := s.Progress.Snapshot()
@@ -86,4 +99,11 @@ type statusReply struct {
 	Error         string            `json:"error,omitempty"`
 	Active        bool              `json:"active"`
 	Ports         map[string]string `json:"ports"`
+}
+
+type shutdownReply struct {
+	SchemaVersion string `json:"schema_version"`
+	OK            bool   `json:"ok"`
+	Error         string `json:"error,omitempty"`
+	Stopped       []int  `json:"stopped"`
 }

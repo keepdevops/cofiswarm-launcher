@@ -44,6 +44,20 @@ func TestStatusReportsProgress(t *testing.T) {
 	}
 }
 
+func TestShutdownRouteOK(t *testing.T) {
+	t.Setenv("COFISWARM_LAUNCHER_STATE", t.TempDir())
+	t.Cleanup(configure.IsolateInferShutdown())
+	s := configure.NewServer()
+	out, err := Routes(s)[SubjShutdown](nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := out.(shutdownReply)
+	if !r.OK {
+		t.Fatalf("got %+v", r)
+	}
+}
+
 func TestConfigureReplyFieldNames(t *testing.T) {
 	s := configure.NewServer()
 	s.Progress.Reset([]int{8086}) // active -> conflict path, no spawn

@@ -3,6 +3,7 @@ package configure
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -135,31 +136,6 @@ func appendTuningArgs(args []string, g PortGroup) []string {
 	return args
 }
 
-func killPort(port int) {
-	out, err := exec.Command("lsof", "-ti", fmt.Sprintf("tcp:%d", port)).Output()
-	if err != nil || len(out) == 0 {
-		return
-	}
-	for _, pidStr := range strings.Fields(string(out)) {
-		pid, err := strconv.Atoi(pidStr)
-		if err != nil || pid <= 1 || pid == os.Getpid() {
-			continue
-		}
-		p := exec.Command("ps", "-p", pidStr, "-o", "comm=")
-		name, _ := p.Output()
-		// MLX servers run as python (mlx_lm.server); allow them too.
-		if !strings.Contains(string(name), "llama-server") &&
-			!strings.Contains(string(name), "cofiswarm") &&
-			!strings.Contains(string(name), "python") {
-			continue
-		}
-		if strings.Contains(string(name), "cofiswarm-configure") {
-			continue
-		}
-		_ = syscall.Kill(pid, syscall.SIGTERM)
-	}
-}
-
 func SpawnLlama(g PortGroup, logDir string) error {
 	bin := llamaBin()
 	if bin == "" {
@@ -168,7 +144,7 @@ func SpawnLlama(g PortGroup, logDir string) error {
 	if err := os.MkdirAll(slotsDir(), 0o755); err != nil {
 		return fmt.Errorf("slots dir: %w", err)
 	}
-	killPort(g.Port)
+	StopPort(g.Port)
 	if g.TurboQuant || strings.Contains(strings.ToLower(g.Model), "4bit") {
 		fmt.Fprintf(os.Stderr, "[configure] TurboQuant lane active on port %d (kv=%s)\n", g.Port, g.KVCacheType)
 	}
@@ -187,7 +163,10 @@ func SpawnLlama(g PortGroup, logDir string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go func() { _ = cmd.Wait() }()
+	if err := WritePID(g.Port, cmd.Process.Pid); err != nil {
+		log.Printf("configure: write pid port %d: %v", g.Port, err)
+	}
+	go func() { _ = cmd.Wait(); RemovePID(g.Port) }()
 	return nil
 }
 
