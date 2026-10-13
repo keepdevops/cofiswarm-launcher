@@ -21,8 +21,8 @@ type Agent struct {
 	// Long-context + KV-memory tuning (passed through to llama-server).
 	FlashAttn     bool     `json:"flash_attn"`
 	ExtraArgs     []string `json:"extra_args"`
-	KVCacheType   string   `json:"kv_cache_type"`   // "q4_0" or "q4_0,q8_0" (k,v)
-	RopeScaling   string   `json:"rope_scaling"`    // "linear" | "yarn"
+	KVCacheType   string   `json:"kv_cache_type"` // "q4_0" or "q4_0,q8_0" (k,v)
+	RopeScaling   string   `json:"rope_scaling"`  // "linear" | "yarn"
 	RopeFreqBase  float64  `json:"rope_freq_base"`
 	RopeFreqScale float64  `json:"rope_freq_scale"`
 	YarnOrigCtx   int      `json:"yarn_orig_ctx"`
