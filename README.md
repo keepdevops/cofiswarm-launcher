@@ -32,9 +32,15 @@ compose/
 | `profile down 8gb` | `docker compose down` |
 | `profile config 8gb` | validate merged compose |
 
-## FHS
+## Paths (XDG)
 
 | Path | Purpose |
 |------|---------|
-| `/etc/cofiswarm/profiles/` | hardware profile metadata |
-| `/var/lib/cofiswarm/launcher/` | launch state |
+| `$XDG_CONFIG_HOME/cofiswarm/config/coordinator.json` | coordinator config |
+| `$XDG_DATA_HOME/cofiswarm/launcher/` | launch state |
+| `$XDG_DATA_HOME/cofiswarm/models/llama/slots/` | llama slot files |
+
+Unset, the XDG vars default to `~/.config`, `~/.local/share` and `~/.local/state`.
+The deployed stack points them at `~/cofiswarm/fhs` (`cofiswarm-deploy/scripts/stack-up.sh`);
+tests point them at `test/standalone/` (`test/scripts/env.sh`).
+
