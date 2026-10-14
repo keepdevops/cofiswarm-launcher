@@ -61,7 +61,7 @@ services:
       COFISWARM_SWARM_CONFIG: /etc/cofiswarm/swarm-config.json
       COFISWARM_AGENT_REGISTRY_STATE: /tmp/overrides.json
     volumes:
-      - ../../cofiswarm-config/swarm-config.json:/etc/cofiswarm/swarm-config.json:ro
+      - ${COFISWARM_HOME:?set COFISWARM_HOME}/config/cofiswarm/config/swarm-config.json:/etc/cofiswarm/swarm-config.json:ro
     ports:
       - "8012:8012"
 
