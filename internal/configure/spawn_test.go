@@ -1,6 +1,7 @@
 package configure
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -138,6 +139,7 @@ func TestBuildLlamaArgs_NoDuplicateCacheTypeWithExtraArgs(t *testing.T) {
 }
 
 func TestBuildPortGroups_PropagatesTuning(t *testing.T) {
+	t.Setenv("COFISWARM_MODELS_MANIFEST", filepath.Join(t.TempDir(), "none.json"))
 	groups, err := BuildPortGroups([]Agent{{
 		Name: "architect", Model: "m.gguf", Port: 8086, Engine: "llama",
 		Context: 2048, FlashAttn: true, RopeScaling: "yarn", KVCacheType: "q4_0,q8_0",

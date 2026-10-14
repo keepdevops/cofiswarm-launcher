@@ -16,14 +16,10 @@ import (
 	"github.com/keepdevops/cofiswarm-launcher/internal/xdgpath"
 )
 
+// llamaBin is MATRIX_LLAMA_SERVER — the deploy's chosen build. There is no PATH fallback: one
+// picked up an older llama-server (9591 in /usr/local/bin) than the configured one (9754).
 func llamaBin() string {
-	if v := os.Getenv("MATRIX_LLAMA_SERVER"); v != "" {
-		return v
-	}
-	if p, err := exec.LookPath("llama-server"); err == nil {
-		return p
-	}
-	return ""
+	return os.Getenv("MATRIX_LLAMA_SERVER")
 }
 
 func slotsDir() string {
@@ -90,6 +86,15 @@ func kvTypes(spec string) (k, v string) {
 // cache-type quant) flags to a llama-server argv. Each flag is emitted only when
 // its config value is set; ExtraArgs go last so explicit config always wins.
 func appendTuningArgs(args []string, g PortGroup) []string {
+	// Explicit --parallel turns llama.cpp's unified KV pool off unless asked for: each slot
+	// then gets only -c/parallel tokens, too few for orchestration prompts.
+	if g.KVUnified != nil {
+		if *g.KVUnified {
+			args = append(args, "--kv-unified")
+		} else {
+			args = append(args, "--no-kv-unified")
+		}
+	}
 	// extra_args is authoritative for cache-type if it sets one — don't duplicate.
 	extraHasCacheType := false
 	for _, a := range g.ExtraArgs {

@@ -34,6 +34,10 @@ func configureHandler(s *configure.Server) servicecomponent.Handler {
 		if err != nil {
 			return configureReply{SchemaVersion: servicecomponent.SchemaVersion, OK: false, Error: err.Error()}, nil
 		}
+		// Only server groups on the infer roster start; the rest are logged by SelectActive.
+		if groups, _, err = configure.SelectActive(groups); err != nil {
+			return configureReply{SchemaVersion: servicecomponent.SchemaVersion, OK: false, Error: err.Error()}, nil
+		}
 		if active, _ := s.Progress.Snapshot(); active {
 			return configureReply{SchemaVersion: servicecomponent.SchemaVersion, OK: false,
 				Error: "configure already in progress"}, nil

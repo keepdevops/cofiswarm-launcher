@@ -3,19 +3,22 @@ package configure
 import "sync"
 
 type PortGroup struct {
-	Port       int
-	Model      string
-	Backend    string
-	Context    int
-	CtxCap     int
-	GPULayers  int
-	NBatch     int
-	Parallel   int
-	MaxTokens  int
-	DraftModel string
-	Names      []string
+	Port          int
+	Model         string
+	Backend       string
+	Context       int
+	CtxCap        int
+	GPULayers     int
+	NBatch        int
+	Parallel      int
+	SlotsOverride bool // true when the UI sent parallel; catalog must not replace it
+	MaxTokens     int
+	DraftModel    string
+	Names         []string
 	// Long-context + KV-memory tuning, propagated from the group's first agent.
-	FlashAttn     bool
+	FlashAttn bool
+	// KVUnified is the catalog's server.kv_unified; nil = not set (llama.cpp decides).
+	KVUnified     *bool
 	ExtraArgs     []string
 	KVCacheType   string
 	RopeScaling   string

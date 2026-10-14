@@ -1,6 +1,7 @@
 package configure
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,7 @@ func TestBuildMLXArgs_ExtraArgsLast(t *testing.T) {
 }
 
 func TestBuildPortGroups_IncludesMLX(t *testing.T) {
+	t.Setenv("COFISWARM_MODELS_MANIFEST", filepath.Join(t.TempDir(), "none.json"))
 	groups, err := BuildPortGroups([]Agent{
 		{Name: "mlx-scout", Model: "/m/Llama-4bit", Port: 8083, Engine: "mlx", MaxTokens: 512, TurboQuant: true},
 		{Name: "architect", Model: "/m/coder", Port: 8086, Engine: "llama"},

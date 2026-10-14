@@ -122,10 +122,17 @@ func (s *Server) handleConfigure(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
+	groups, skipped, err := SelectActive(groups)
+	if err != nil {
+		log.Printf("configure: %v", err)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
 	if len(groups) > 0 && llamaBin() == "" {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]string{
-			"error": "llama-server not found — set MATRIX_LLAMA_SERVER in .env or PATH",
+			"error": "MATRIX_LLAMA_SERVER is not set — the llama-server build to run",
 		})
 		return
 	}
@@ -168,7 +175,7 @@ func (s *Server) handleConfigure(w http.ResponseWriter, r *http.Request) {
 
 	select {
 	case res := <-done:
-		s.writeConfigureResult(w, groups, res.failed, res.servers)
+		s.writeConfigureResult(w, groups, skipped, res.failed, res.servers)
 	case <-r.Context().Done():
 		// Client went away — keep spawning; UI polls /api/configure/status.
 		w.WriteHeader(http.StatusAccepted)
@@ -204,19 +211,23 @@ func (s *Server) RunGroups(groups []PortGroup) ([]map[string]any, []int) {
 	return servers, failed
 }
 
-func (s *Server) writeConfigureResult(w http.ResponseWriter, groups []PortGroup, failed []int, servers []map[string]any) {
+// skipped lists ports left down because their server group is off the infer roster.
+func (s *Server) writeConfigureResult(w http.ResponseWriter, groups []PortGroup, skipped []string, failed []int, servers []map[string]any) {
+	if skipped == nil {
+		skipped = []string{}
+	}
 	if len(failed) > 0 {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error": "health check failed", "failedPorts": failed, "servers": servers,
+			"error": "health check failed", "failedPorts": failed, "servers": servers, "skipped": skipped,
 		})
 		return
 	}
 	if len(groups) == 0 {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": "ok", "note": "no llama agents to spawn", "servers": []any{},
+			"status": "ok", "note": "no active model servers to spawn", "servers": []any{}, "skipped": skipped,
 		})
 		return
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "servers": servers})
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "servers": servers, "skipped": skipped})
 }

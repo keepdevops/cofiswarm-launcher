@@ -16,6 +16,7 @@ type Agent struct {
 	GPULayers  int    `json:"gpu_layers"`
 	NBatch     int    `json:"n_batch"`
 	MaxConc    int    `json:"max_concurrency"`
+	Parallel   int    `json:"parallel"` // UI slots override; 0 means use the catalog
 	MaxTokens  int    `json:"max_tokens"`
 	DraftModel string `json:"draft_model"`
 	// Long-context + KV-memory tuning (passed through to llama-server).
@@ -59,14 +60,11 @@ func BuildPortGroups(agents []Agent) ([]PortGroup, error) {
 		k := key{port: a.Port, model: a.Model, backend: bk}
 		g, ok := groups[k]
 		if !ok {
-			par := a.MaxConc
-			if par <= 0 {
-				par = 1
-			}
+			par, override := agentSlots(a)
 			g = &PortGroup{
 				Port: a.Port, Model: a.Model, Backend: bk,
 				Context: a.Context, CtxCap: a.CtxCap, GPULayers: a.GPULayers,
-				NBatch: a.NBatch, Parallel: par,
+				NBatch: a.NBatch, Parallel: par, SlotsOverride: override,
 				MaxTokens: a.MaxTokens, DraftModel: a.DraftModel,
 				// Tuning is per backing server: first agent of the group wins.
 				FlashAttn: a.FlashAttn, ExtraArgs: a.ExtraArgs, KVCacheType: a.KVCacheType,
@@ -78,7 +76,12 @@ func BuildPortGroups(agents []Agent) ([]PortGroup, error) {
 			order = append(order, k)
 		}
 		g.Names = append(g.Names, a.Name)
-		if a.MaxConc > g.Parallel {
+		if par, override := agentSlots(a); override {
+			g.SlotsOverride = true
+			if par > g.Parallel {
+				g.Parallel = par
+			}
+		} else if !g.SlotsOverride && a.MaxConc > g.Parallel {
 			g.Parallel = a.MaxConc
 		}
 	}
@@ -86,7 +89,18 @@ func BuildPortGroups(agents []Agent) ([]PortGroup, error) {
 	for _, k := range order {
 		out = append(out, *groups[k])
 	}
+	ApplyCatalogTuning(out)
 	return out, nil
+}
+
+func agentSlots(a Agent) (int, bool) {
+	if a.Parallel > 0 {
+		return a.Parallel, true
+	}
+	if a.MaxConc > 0 {
+		return a.MaxConc, false
+	}
+	return 1, false
 }
 
 func ParseAgents(body []byte) ([]Agent, error) {

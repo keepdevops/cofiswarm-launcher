@@ -22,6 +22,9 @@ func swarmConfigPath() string {
 // It replaces a hardcoded 8083–8087 list. An unreadable config is logged and yields none, so
 // Shutdown falls back to pidfiles only rather than guessing ports.
 func configuredInferPorts() []int {
+	if ports := catalogInferPorts(); len(ports) > 0 {
+		return ports
+	}
 	path := swarmConfigPath()
 	raw, err := os.ReadFile(path)
 	if err != nil {
