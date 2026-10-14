@@ -122,3 +122,30 @@ func TestApplyCatalogTuningDefaultsCacheTypeToF16(t *testing.T) {
 			argValue(args, "--cache-type-k"), argValue(args, "--cache-type-v"), args)
 	}
 }
+
+// A request's extra_args cache type (stale agent config, old UI tab) must not override the catalog.
+func TestCatalogCacheTypeBeatsRequestExtraArgs(t *testing.T) {
+	writeCatalog(t, sampleCatalog) // coder7b: q8_0 / q8_0
+	groups, err := BuildPortGroups([]Agent{{Name: "programmer", Model: "m.gguf", Port: 8086, Engine: "llama",
+		ExtraArgs: []string{"--cache-type-k", "q4_0", "--cache-type-v", "q8_0", "--batch-size", "512"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := buildLlamaArgs(groups[0])
+	if argValue(args, "--cache-type-k") != "q8_0" || argValue(args, "--cache-type-v") != "q8_0" {
+		t.Fatalf("cache types = %s/%s, want the catalog's q8_0/q8_0: %v",
+			argValue(args, "--cache-type-k"), argValue(args, "--cache-type-v"), args)
+	}
+	if argValue(args, "--batch-size") != "512" {
+		t.Fatalf("non-cache extra_args must survive: %v", args)
+	}
+	n := 0
+	for _, a := range args {
+		if a == "--cache-type-k" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("--cache-type-k appears %d times: %v", n, args)
+	}
+}

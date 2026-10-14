@@ -104,6 +104,10 @@ func applyServerBlock(g *PortGroup, srv *catalogServer) {
 		g.CtxCap = srv.CtxCap
 	}
 	g.FlashAttn = srv.FlashAttn
+	// Cache-type flags in a request's extra_args used to win over the catalog (agent configs
+	// carried --cache-type-k q4_0, which garbles qwen2.5-coder). For catalog-tuned groups the
+	// catalog decides; drop them, and say so.
+	g.ExtraArgs = dropCacheTypeArgs(g.Port, g.ExtraArgs)
 	g.KVUnified = srv.KVUnified
 	// The catalog decides the KV cache type for the groups it tunes: no cache_type means
 	// llama.cpp's f16, as start-host-inference.sh runs it — not the flash-attn q8_0 fallback
@@ -116,4 +120,18 @@ func applyServerBlock(g *PortGroup, srv *catalogServer) {
 		v = "f16"
 	}
 	g.KVCacheType = k + "," + v
+}
+
+// dropCacheTypeArgs removes --cache-type-k/-v and their values from args, logging what it dropped.
+func dropCacheTypeArgs(port int, args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if (args[i] == "--cache-type-k" || args[i] == "--cache-type-v") && i+1 < len(args) {
+			log.Printf("configure: :%d ignoring %s %s from the request — the models catalog sets the KV cache type", port, args[i], args[i+1])
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }
