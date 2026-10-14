@@ -14,21 +14,18 @@ import (
 	"github.com/keepdevops/cofiswarm-launcher/internal/xdgpath"
 )
 
-// DefaultInferPorts are the host llama/MLX ports start-host-inference.sh uses.
-// Shutdown walks pidfiles first, then these, so a button press frees unified memory
-// even when the servers were started outside configure.
-var DefaultInferPorts = []int{8083, 8084, 8085, 8086, 8087}
-
-// inferShutdownPorts is DefaultInferPorts; tests must IsolateInferShutdown
-// so they cannot SIGTERM the developer's live llama-servers.
-var inferShutdownPorts = DefaultInferPorts
+// inferShutdownPorts lists the model-server ports Shutdown frees besides pidfiles — the
+// configured agents' ports (configuredInferPorts), so a button press frees unified memory
+// even when the servers were started outside configure. Tests must IsolateInferShutdown so
+// they cannot SIGTERM the developer's live llama-servers.
+var inferShutdownPorts = configuredInferPorts
 
 // IsolateInferShutdown makes ShutdownAllInference touch pidfiles only.
 // Tests in this package and in bus MUST call this; the bus shutdown
-// route otherwise walks 8083–8087.
+// route otherwise walks every configured agent port.
 func IsolateInferShutdown() func() {
 	old := inferShutdownPorts
-	inferShutdownPorts = nil
+	inferShutdownPorts = func() []int { return nil }
 	return func() { inferShutdownPorts = old }
 }
 
@@ -180,7 +177,7 @@ func ShutdownAllInference() []int {
 	for _, p := range pidfilePorts() {
 		add(p)
 	}
-	for _, p := range inferShutdownPorts {
+	for _, p := range inferShutdownPorts() {
 		add(p)
 	}
 	for _, p := range ports {
