@@ -1,225 +1,184 @@
 #!/usr/bin/env python3
-"""brewctl — unified CLI for the cofiswarm control plane.
+"""brewctl — thin compatibility wrapper for cofiswarm-launcher.
 
-    brewctl up [--no-rag]       Bring up the full stack: pgvector + RAG sidecar + proxy + UI.
-    brewctl down [--full]       Stop UI/proxy/coordinator/workers/sidecar (+pgvector with --full).
-    brewctl check               Show running llama-server processes + RAM/port/model.
-    brewctl launch              Start proxy + UI only (no pgvector, no sidecar).
-    brewctl shutdown            Stop UI, proxy, coordinator, and worker processes.
-    brewctl rag index <path>    Walk path, chunk, embed, upsert into pgvector.
-    brewctl rag query <text>    Run a top-k retrieval and print results.
-    brewctl rag sources         List ingested sources (path, chunk count, latest).
-    brewctl rag delete <path>   Remove all chunks for one source_path.
-    brewctl rag health          Probe pgvector connectivity.
-    brewctl agents              Show agent engines + inference_backend overrides.
+The old brewctl imported a Python ``orchestration`` package (lifecycle + RAG /
+pgvector) that is not part of this repository. Stack bring-up now lives in:
 
-check/launch/shutdown are implemented natively in orchestration/lifecycle/.
-The legacy matrix-{1,2,3}-*.sh scripts are still present but deprecated.
+  * ``cofiswarm-launcher profile up|down|config <8gb|16gb|32gb>`` (this repo)
+  * ``cofiswarm-deploy`` ``make stack-up`` / ``stack-down`` (full host stack)
+  * ``cofiswarm-rag`` (serverless sqlite-vec; replaces pgvector brewctl rag)
+
+This script keeps the historical subcommand names, prints a clear migration
+note, and delegates lifecycle commands to the Go launcher binary.
 """
 from __future__ import annotations
 
 import argparse
-import asyncio
-import json
-import logging
 import os
+import shutil
+import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO))
+COMPOSE_DIR = REPO / "compose"
+PROFILES = ("8gb", "16gb", "32gb")
 
-from orchestration.lifecycle import (  # noqa: E402
-    rag_embedder, run_check, run_down, run_launch, run_shutdown, run_up,
+MIGRATE = (
+    "note: brewctl is a compatibility wrapper. Prefer "
+    "`cofiswarm-launcher profile …` in this repo, or "
+    "`cofiswarm-deploy` stack-up/stack-down for the full host stack."
 )
-from orchestration.rag import chunk_text, retrieve  # noqa: E402
-from orchestration.rag.embed import HashEmbedder, MLXEmbedder  # noqa: E402
-from orchestration.rag.store import PgVectorStore, UpsertRow  # noqa: E402
-
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-logger = logging.getLogger("brewctl")
-
-INDEXABLE = {".py", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".c",
-             ".ts", ".tsx", ".js", ".jsx", ".md", ".txt", ".yaml", ".yml"}
 
 
-def _pick_embedder(name: str):
-    if name == "mlx":
-        return MLXEmbedder()
-    if name == "hash":
-        return HashEmbedder()
-    raise ValueError(f"unknown embedder: {name}")
+def _launcher() -> Path:
+    env = os.environ.get("COFISWARM_LAUNCHER")
+    if env:
+        return Path(env)
+    local = REPO / "bin" / "cofiswarm-launcher"
+    if local.is_file() and os.access(local, os.X_OK):
+        return local
+    which = shutil.which("cofiswarm-launcher")
+    if which:
+        return Path(which)
+    sys.stderr.write(
+        "brewctl: cofiswarm-launcher not found. Run `make build` in this repo, "
+        "set COFISWARM_LAUNCHER, or put the binary on PATH.\n"
+    )
+    sys.exit(127)
 
 
-async def _index(path: Path, embedder, store: PgVectorStore) -> int:
-    files = [p for p in path.rglob("*")
-             if p.is_file() and p.suffix.lower() in INDEXABLE
-             and "node_modules" not in p.parts and "build" not in p.parts]
-    logger.info("indexing %d files under %s", len(files), path)
+def _run_launcher(action: str, profile: str, dry_run: bool) -> int:
+    cmd = [
+        str(_launcher()),
+        "-compose-dir",
+        str(COMPOSE_DIR),
+    ]
+    if dry_run:
+        cmd.append("-dry-run")
+    cmd.extend(["profile", action, profile])
+    print(MIGRATE, file=sys.stderr)
+    print("+", " ".join(cmd), file=sys.stderr)
+    return subprocess.call(cmd)
 
-    total = 0
-    batch: list[UpsertRow] = []
-    for fp in files:
+
+def _cmd_check() -> int:
+    print(MIGRATE, file=sys.stderr)
+    print("Looking for host llama-server / mlx_lm.server processes…", file=sys.stderr)
+    patterns = ("llama-server", "mlx_lm.server")
+    found = False
+    for pat in patterns:
         try:
-            text = fp.read_text(errors="replace")
-        except OSError as exc:
-            logger.error("read failed %s: %s", fp, exc)
+            out = subprocess.check_output(["pgrep", "-af", pat], text=True)
+        except (subprocess.CalledProcessError, FileNotFoundError):
             continue
-        chunks = chunk_text(str(fp), text)
-        if not chunks:
-            continue
-        vecs = await embedder.embed([c.content for c in chunks])
-        for c, v in zip(chunks, vecs):
-            batch.append(UpsertRow(
-                source_path=c.source_path,
-                chunk_idx=c.chunk_idx,
-                content=c.content,
-                embedding=v,
-                metadata=c.metadata,
-            ))
-        if len(batch) >= 256:
-            total += await store.upsert_chunks(batch)
-            batch.clear()
-    if batch:
-        total += await store.upsert_chunks(batch)
-    logger.info("upserted %d chunks", total)
-    return total
-
-
-async def _query(text: str, k: int, embedder, store: PgVectorStore) -> None:
-    hits = await retrieve(text, embedder=embedder, store=store, k=k)
-    for i, h in enumerate(hits):
-        print(f"#{i} dist={h.distance:.4f} {h.source_path}")
-        print("  " + (h.content[:200].replace("\n", " ⏎ ")) + ("..." if len(h.content) > 200 else ""))
-
-
-async def _sources(store: PgVectorStore) -> None:
-    rows = await store.list_sources()
-    if not rows:
-        print("(no sources indexed)")
-        return
-    print(f"{'CHUNKS':>7}  {'LATEST':<26}  SOURCE")
-    for r in rows:
-        print(f"{r['chunks']:>7}  {(r['latest'] or '-'):<26}  {r['source_path']}")
-
-
-async def _delete(source_path: str, store: PgVectorStore) -> None:
-    removed = await store.delete_source(source_path)
-    print(f"deleted {removed} chunks for {source_path}")
-
-
-async def _health(store: PgVectorStore) -> int:
-    try:
-        pool = await store._pool_or_connect()
-        async with pool.acquire() as conn:
-            await conn.fetchval("SELECT 1")
-        print("ok")
-        return 0
-    except Exception as exc:
-        logger.error("rag health probe failed: %s", exc)
-        print(f"error: {exc}")
-        return 1
-
-
-def _show_agents() -> int:
-    port = os.environ.get("MATRIX_COORDINATOR_PORT", "3002")
-    url = f"http://127.0.0.1:{port}/api/agents"
-    try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            agents = json.loads(resp.read().decode())
-    except Exception as exc:
-        logger.error("GET %s failed: %s", url, exc)
-        return 1
-    if not agents:
-        print("(no agents)")
-        return 0
-    print(f"{'NAME':<16} {'ENGINE':<8} {'BACKEND':<10} {'INFERENCE':<14} PORT")
-    for a in agents:
-        print(f"{a.get('name','?'):<16} {a.get('engine','?'):<8} "
-              f"{a.get('backend',''):<10} {a.get('inference_backend','(legacy)'):<14} "
-              f"{a.get('port','?')}")
+        for line in out.splitlines():
+            if pat in line:
+                print(line)
+                found = True
+    if not found:
+        print("(none found)")
+        print(
+            "Tip: host inference is started via cofiswarm-configure / "
+            "cofiswarm-deploy start-host-inference — not by brewctl.",
+            file=sys.stderr,
+        )
     return 0
 
 
+def _cmd_agents() -> int:
+    print(MIGRATE, file=sys.stderr)
+    print(
+        "brewctl agents is obsolete here.\n"
+        "Use the agent-registry HTTP API (compose stack) or "
+        "cofiswarm-configure after a roster POST.\n"
+        "Legacy coordinator /api/agents is not part of this launcher tree.",
+        file=sys.stderr,
+    )
+    return 2
+
+
+def _cmd_rag(rag_cmd: str) -> int:
+    print(MIGRATE, file=sys.stderr)
+    print(
+        f"brewctl rag {rag_cmd} is obsolete in this repo.\n"
+        "pgvector brewctl RAG moved to the serverless cofiswarm-rag service "
+        "(sqlite-vec). See keepdevops/cofiswarm-rag and "
+        "cofiswarm-deploy scripts/start-host-rag.sh.",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def main() -> int:
-    p = argparse.ArgumentParser(prog="brewctl")
+    p = argparse.ArgumentParser(
+        prog="brewctl",
+        description=(
+            "Compatibility CLI: wraps cofiswarm-launcher profile commands. "
+            "Old orchestration.* / pgvector RAG paths are gone from this tree."
+        ),
+    )
+    p.add_argument(
+        "--profile",
+        choices=PROFILES,
+        default=os.environ.get("COFISWARM_PROFILE", "8gb"),
+        help="Compose RAM profile (default: $COFISWARM_PROFILE or 8gb)",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Pass -dry-run through to cofiswarm-launcher",
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("check", help="Show running llama-server processes")
-    sub.add_parser("agents", help="List coordinator agents and backend overrides")
-    sub.add_parser("launch", help="Start proxy + UI only")
-    sub.add_parser("shutdown", help="Stop UI, proxy, coordinator, workers")
+    sub.add_parser("check", help="List host llama-server / mlx_lm.server processes")
+    sub.add_parser("agents", help="Obsolete: see agent-registry / configure")
+    sub.add_parser("launch", help="Alias: cofiswarm-launcher profile up")
+    sub.add_parser("shutdown", help="Alias: cofiswarm-launcher profile down")
 
-    up = sub.add_parser("up", help="Bring up pgvector + sidecar + proxy + UI")
-    up.add_argument("--no-rag", action="store_true",
-                    help="Skip pgvector + ingest sidecar (proxy + UI only).")
-    up.add_argument("--no-index", action="store_true",
-                    help="Skip auto-indexing the repo on startup.")
-    up.add_argument("--index-path", type=Path, default=None,
-                    help="Directory to auto-index (default: repo root).")
+    up = sub.add_parser("up", help="cofiswarm-launcher profile up <profile>")
+    up.add_argument("--no-rag", action="store_true", help="Ignored (RAG is not in compose)")
+    up.add_argument("--no-index", action="store_true", help="Ignored (legacy flag)")
+    up.add_argument("--index-path", type=Path, default=None, help="Ignored (legacy flag)")
 
-    dn = sub.add_parser("down", help="Stop UI/proxy/coordinator/workers/sidecar")
-    dn.add_argument("--full", action="store_true",
-                    help="Also stop the pgvector docker stack.")
+    dn = sub.add_parser("down", help="cofiswarm-launcher profile down <profile>")
+    dn.add_argument("--full", action="store_true", help="Ignored (same as down)")
 
-    rag = sub.add_parser("rag", help="RAG / pgvector ops")
+    rag = sub.add_parser("rag", help="Obsolete: use cofiswarm-rag")
     rag_sub = rag.add_subparsers(dest="rag_cmd", required=True)
-
-    idx = rag_sub.add_parser("index", help="Index a directory")
-    idx.add_argument("path", type=Path)
-    idx.add_argument("--embedder", choices=["hash", "mlx"], default=rag_embedder())
-
-    qry = rag_sub.add_parser("query", help="Top-k retrieval")
-    qry.add_argument("text")
-    qry.add_argument("-k", type=int, default=3)
-    qry.add_argument("--embedder", choices=["hash", "mlx"], default=rag_embedder())
-
-    rag_sub.add_parser("sources", help="List ingested sources")
-
-    dele = rag_sub.add_parser("delete", help="Remove all chunks for one source_path")
-    dele.add_argument("source_path")
-
-    rag_sub.add_parser("health", help="Probe pgvector connectivity")
+    for name, help_txt in (
+        ("index", "Obsolete"),
+        ("query", "Obsolete"),
+        ("sources", "Obsolete"),
+        ("delete", "Obsolete"),
+        ("health", "Obsolete"),
+    ):
+        rp = rag_sub.add_parser(name, help=help_txt)
+        if name == "index":
+            rp.add_argument("path", type=Path, nargs="?", default=None)
+            rp.add_argument("--embedder", choices=["hash", "mlx"], default="hash")
+        elif name == "query":
+            rp.add_argument("text", nargs="?", default="")
+            rp.add_argument("-k", type=int, default=3)
+            rp.add_argument("--embedder", choices=["hash", "mlx"], default="hash")
+        elif name == "delete":
+            rp.add_argument("source_path", nargs="?", default="")
 
     args = p.parse_args()
 
     if args.cmd == "check":
-        return run_check()
+        return _cmd_check()
     if args.cmd == "agents":
-        return _show_agents()
-    if args.cmd == "launch":
-        return run_launch()
-    if args.cmd == "shutdown":
-        return run_shutdown()
-    if args.cmd == "up":
-        return run_up(no_rag=args.no_rag, no_index=args.no_index, index_path=args.index_path)
-    if args.cmd == "down":
-        return run_down(full=args.full)
+        return _cmd_agents()
+    if args.cmd == "rag":
+        return _cmd_rag(args.rag_cmd)
+    if args.cmd in {"up", "launch"}:
+        return _run_launcher("up", args.profile, args.dry_run)
+    if args.cmd in {"down", "shutdown"}:
+        return _run_launcher("down", args.profile, args.dry_run)
 
-    needs_embedder = args.rag_cmd in {"index", "query"}
-    embedder = _pick_embedder(args.embedder) if needs_embedder else None
-    store = PgVectorStore()
-
-    rc = {"code": 0}
-
-    async def _go() -> None:
-        try:
-            if args.rag_cmd == "index":
-                await _index(args.path, embedder, store)
-            elif args.rag_cmd == "query":
-                await _query(args.text, args.k, embedder, store)
-            elif args.rag_cmd == "sources":
-                await _sources(store)
-            elif args.rag_cmd == "delete":
-                await _delete(args.source_path, store)
-            elif args.rag_cmd == "health":
-                rc["code"] = await _health(store)
-        finally:
-            await store.close()
-
-    asyncio.run(_go())
-    return rc["code"]
+    p.error(f"unknown command {args.cmd!r}")
+    return 2
 
 
 if __name__ == "__main__":

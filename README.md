@@ -140,7 +140,7 @@ Each agent needs at least `name`, `model`, and `port`. `backend` / `engine` of `
 ## Status / limitations
 
 - **No live Compose verification here** — this environment has no Docker; launcher was exercised with `-dry-run` only. Live `up`/`down`/`config` need a working Docker Compose install and, for `16gb`/`32gb` image builds, the sibling repos at the relative paths in `compose/docker-compose.yml`.
-- **`scripts/brewctl` is broken in this tree** — it imports `orchestration.*`, which is not present (and there is no `internal/legacy/` Python package). Treat it as leftover, not a usable CLI.
+- **`scripts/brewctl`** — compatibility wrapper only. The old Python `orchestration.*` package (lifecycle + pgvector RAG) is not in this tree; `brewctl` now delegates `up`/`down`/`launch`/`shutdown` to `cofiswarm-launcher profile …`, and `rag`/`agents` exit with a migration hint toward `cofiswarm-deploy` / `cofiswarm-rag` / agent-registry. Prefer the Go binaries directly.
 - **HTTP configure vs MLX-only** — if any port groups remain after roster filtering, HTTP configure requires `MATRIX_LLAMA_SERVER` even when those groups are all `mlx` (`server.go`). Bus mode does not apply that same pre-check.
 - **Configure needs deploy wiring** — without `COFISWARM_ACTIVE_SERVER_GROUPS` and a readable models catalog, `POST /api/configure` returns an error rather than guessing which servers to start.
 - **Profile overlays are thin** — `8gb`/`16gb`/`32gb` YAML files mostly document intent; service membership is driven by `profiles:` tags on services in the base compose file.
